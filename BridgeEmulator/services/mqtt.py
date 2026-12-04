@@ -510,7 +510,8 @@ def on_message(client, userdata, msg):
                         device.state.update(convertedPayload)
                         logging.debug(convertedPayload)
                         z2m_sends_hold_repeats = device.modelid in standardSensors and any(
-                            k.endswith("_hold") for k in standardSensors[device.modelid]["dataConversion"]
+                            isinstance(k, str) and k.endswith("_hold")
+                            for k in standardSensors[device.modelid]["dataConversion"]
                         )
                         if "buttonevent" in convertedPayload and convertedPayload["buttonevent"] in [1001, 2001, 3001, 4001, 5001] and not z2m_sends_hold_repeats:
                             Thread(target=longPressButton, args=[device, convertedPayload["buttonevent"]]).start()

@@ -82,6 +82,16 @@ class ContactSensorTests(unittest.TestCase):
         self.send_state("door terrace", {"contact": True})
         self.assertFalse(sensor.state["open"])
 
+    def test_boolean_contact_change_dispatches_rules_and_behaviors(self):
+        self.discover([device("SOC001", "door terrace", "0x0017880100000011")])
+        sensor = self.only_sensor()
+        with patch.object(mqtt, "rulesProcessor") as rules, patch.object(mqtt, "checkBehaviorInstances") as behaviors:
+            for contact, opened in ((False, True), (True, False)):
+                self.send_state("door terrace", {"contact": contact})
+                self.assertIs(sensor.state["open"], opened)
+            self.assertEqual(rules.call_count, 2)
+            self.assertEqual(behaviors.call_args_list, [unittest.mock.call(sensor)] * 2)
+
     def test_battery_only_message_does_not_raise(self):
         self.discover([device("SOC001", "door terrace", "0x0017880100000011")])
         sensor = self.only_sensor()

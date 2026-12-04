@@ -4,6 +4,9 @@ import random
 import queue
 import threading
 from collections import deque
+from copy import deepcopy
+from itertools import islice
+from time import monotonic, time
 
 logging = logManager.logger.get_logger(__name__)
 
@@ -15,24 +18,52 @@ logging = logManager.logger.get_logger(__name__)
 # is reentrant there. The bound is kept by dropping the oldest event.
 EVENT_QUEUE_SIZE = 1000
 _subscribers = ()  # replaced, never mutated: StreamEvent iterates without a lock
-_subscribersLock = threading.Lock()
+# The same reentrant lock orders publication, history, and new subscribers.
+_subscribersLock = threading.RLock()
+_event_condition = threading.Condition(_subscribersLock)
+_event_sequence = 0
+_event_headers = {}
+_event_second = 0
+_index_in_second = 0
+_SCENE_REPLAY_SECONDS = 300
+_replay = deque(maxlen=2000)
+
+
+class _EventQueue(queue.SimpleQueue):
+    def __init__(self, wire):
+        super().__init__()
+        self.wire = wire
 
 # Bounded history of the latest events (tests, diagnostics); not used for delivery.
 eventstream = deque(maxlen=200)
 
-def StreamEvent(message):
-    eventstream.append(message)
-    for events in _subscribers:
-        while events.qsize() >= EVENT_QUEUE_SIZE:  # slow client: drop the oldest, never block
-            try:
-                events.get_nowait()
-            except queue.Empty:
-                break
-        events.put(message)
+def StreamEvent(message, *, deleted_by=None):
+    global _event_sequence, _event_second, _index_in_second
+    saved = deepcopy(message)
+    with _event_condition:
+        eventstream.append(saved)
+        _replay.append(saved)
+        _event_sequence += 1
+        second = max(int(time()), _event_second)
+        _index_in_second = _index_in_second + 1 if second == _event_second else 0
+        _event_second = second
+        wire_id = f"{second}:{_index_in_second}"
+        expires = monotonic() + _SCENE_REPLAY_SECONDS if deleted_by is not None else 0
+        _event_headers[_event_sequence] = (wire_id, deleted_by, expires)
+        _event_headers.pop(_event_sequence - _replay.maxlen, None)
+        for events in _subscribers:
+            while events.qsize() >= EVENT_QUEUE_SIZE:  # slow client: drop the oldest, never block
+                try:
+                    events.get_nowait()
+                except queue.Empty:
+                    break
+            events.put((_event_sequence, wire_id, saved) if events.wire else saved)
+        _event_condition.notify_all()
 
-def subscribeEvents():
+
+def subscribeEvents(*, wire=False):
     global _subscribers
-    events = queue.SimpleQueue()
+    events = _EventQueue(wire)
     with _subscribersLock:
         _subscribers = _subscribers + (events,)
     return events
@@ -41,6 +72,70 @@ def unsubscribeEvents(events):
     global _subscribers
     with _subscribersLock:
         _subscribers = tuple(q for q in _subscribers if q is not events)
+
+def event_sequence():
+    with _event_condition:
+        return _event_sequence
+
+
+def events_after(cursor, timeout=15):
+    with _event_condition:
+        _event_condition.wait_for(lambda: _event_sequence > cursor, timeout=timeout)
+        first = _event_sequence - len(_replay) + 1
+        index = max(0, cursor + 1 - first)
+        return list(enumerate(islice(_replay, index, None), start=first + index))
+
+
+def stream_events_after(cursor, timeout=15):
+    with _event_condition:
+        return [(seq, _event_headers[seq][0], message)
+                for seq, message in events_after(cursor, timeout)]
+
+
+def stream_start(last_id, user):
+    """Take the replay snapshot and the live cursor under the publisher's lock."""
+    with _event_condition:
+        current = _event_sequence
+        first = current - len(_replay) + 1
+        if last_id:
+            # Accept numeric IDs sent by previous diyHue builds as well.
+            if last_id.isascii() and last_id.isdecimal() and len(last_id) < 20:
+                seq = int(last_id)
+                if first - 1 <= seq <= current:
+                    return seq, [], "resume", None
+            for seq in range(current, first - 1, -1):
+                if _event_headers[seq][0] == last_id:
+                    return seq, [], "resume", None
+
+        # Without a checkpoint we cannot safely repeat button presses or older
+        # light states. Re-send only this app's recent scene deletions. A later
+        # add for the same UUID cancels the deletion, including after a restore.
+        pending = {}
+        now = monotonic()
+        for seq, message in enumerate(_replay, first):
+            wire_id, deleted_by, expires = _event_headers[seq]
+            if deleted_by is user and user is not None and expires > now:
+                resource = message["data"][0]
+                pending[resource["id"]] = (seq, wire_id, message)
+            elif pending:
+                for event in message if isinstance(message, list) else (message,):
+                    if event.get("type") == "add":
+                        for resource in event.get("data", []):
+                            pending.pop(resource.get("id"), None)
+        mode = "unknown checkpoint" if last_id else "no checkpoint"
+        wire_id = _event_headers[current][0] if current in _event_headers else None
+        return current, list(pending.values()), mode, wire_id
+
+
+def subscribe_replay(last_id, user):
+    """Atomically register a live queue and capture its replay boundary."""
+    with _event_condition:
+        cursor, recovery, mode, wire_id = stream_start(last_id, user)
+        queued = stream_events_after(cursor, timeout=0) if mode == "resume" else []
+        boundary = _event_sequence
+        events = subscribeEvents(wire=True)
+        return events, boundary, queued or recovery, mode, wire_id
+
 
 def brightness_percent(level):
     # Older persisted states and some integrations use 255 for full brightness.

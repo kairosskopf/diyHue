@@ -4,16 +4,28 @@ import weakref
 from threading import Thread
 from flaskUI import scene_write_lock
 from datetime import datetime, timezone
-from HueObjects import genV2Uuid, StreamEvent, brightness_percent, set_light_actions
+from HueObjects import genV2Uuid, StreamEvent, set_light_actions, brightness_percent
 
 logging = logManager.logger.get_logger(__name__)
+
+def _scene_event(kind, resource, *, deleted_by=None):
+    StreamEvent({"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "id": genV2Uuid(), "type": kind, "data": [resource]}, deleted_by=deleted_by)
+
+
+def remove_scene(scenes, key, resource_type="scene", *, deleted_by=None):
+    """Remove the registered resource before notifying open Hue clients."""
+    scene = scenes.pop(key)
+    collection = "scenes" if resource_type == "scene" else "smart_scene"
+    resource = {"id": scene.id_v2, "id_v1": f"/{collection}/{key}", "type": resource_type}
+    _scene_event("delete", resource, deleted_by=deleted_by)
+
 
 class Scene():
 
     DEFAULT_SPEED = 0.6269841194152832
 
     def __init__(self, data):
-        self._palette_run = None
         self.name = data["name"]
         self.id_v1 = data["id_v1"]
         self.id_v2 = data["id_v2"] if "id_v2" in data else genV2Uuid()
@@ -30,31 +42,15 @@ class Scene():
         self.speed = data["speed"] if "speed" in data else self.DEFAULT_SPEED
         self.group = data["group"] if "group" in data else None
         self.lights = data["lights"] if "lights" in data else []
+        self._palette_run = None
         self.status = data["status"] if "status" in data else "inactive"
         if "group" in data:
-            self.storelightstate()
             self.lights = self.group().lights
-        streamMessage = {"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                         "data": [self.getV2Api()],
-                         "id": str(uuid.uuid4()),
-                         "type": "add"
-                         }
-        streamMessage["data"][0].update(self.getV2Api())
-        StreamEvent(streamMessage)
-
-    def __del__(self):
-        streamMessage = {"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                         "data": [{"id": self.id_v2, "type": "scene"}],
-                         "id": str(uuid.uuid4()),
-                         "type": "delete"
-                         }
-        streamMessage["id_v1"] = "/scenes/" + self.id_v1
-        StreamEvent(streamMessage)
-        logging.info(self.name + " scene was destroyed.")
+            if "lightstates" not in data and "actions" not in data:
+                self.storelightstate()
 
     def publish_event(self, kind):
-        StreamEvent({"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                     "id": genV2Uuid(), "type": kind, "data": [self.getV2Api()]})
+        _scene_event(kind, self.getV2Api())
 
     def add_light(self, light):
         self.lights.append(light)
@@ -190,9 +186,7 @@ class Scene():
             if "on" in state:
                 v2State["on"] = {"on": state["on"]}
             if "bri" in state:
-                v2State["dimming"] = {
-                    "brightness": brightness_percent(state["bri"])
-                }
+                v2State["dimming"] = {"brightness": brightness_percent(state["bri"])}
                 #v2State["dimming_delta"] = {}
 
             if "xy" in state:
@@ -201,6 +195,8 @@ class Scene():
             if "ct" in state:
                 v2State["color_temperature"] = {
                     "mirek": state["ct"]}
+            if "gradient" in state:
+                v2State["gradient"] = state["gradient"]
             result["actions"].append(
                 {
                     "action": v2State,
@@ -234,16 +230,10 @@ class Scene():
         return result
 
     def storelightstate(self):
-        lights = []
-        if self.type == "GroupScene":
-            for light in self.group().lights:
-                if light():
-                    lights.append(light)
-        else:
-            for light in self.lightstates.keys():
-                if light():
-                    lights.append(light)
+        lights = self.group().lights if self.type == "GroupScene" else self.lights
         for light in lights:
+            if light() is None:
+                continue
             if "on" not in light().state:
                 continue
             state = {}
@@ -264,14 +254,21 @@ class Scene():
         self.lastupdated = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
         if "storelightstate" in newdata and newdata["storelightstate"]:
             self.storelightstate()
+            self.publish_event("update")
             return
         for key, value in newdata.items():
+            if key == "lightstates" and isinstance(value, dict):
+                for light, changes in value.items():
+                    self.lightstates.setdefault(light, {}).update(changes)
+                continue
             updateAttribute = getattr(self, key)
             if isinstance(updateAttribute, dict):
                 updateAttribute.update(value)
                 setattr(self, key, updateAttribute)
             else:
                 setattr(self, key, value)
+
+        self.publish_event("update")
 
     def getObjectPath(self):
         return {"resource": "scenes", "id": self.id_v1}
@@ -286,7 +283,7 @@ class Scene():
                 return False
         if self.palette != None:
             result["palette"] = self.palette
-        result["speed"] = self.speed or self.DEFAULT_SPEED
+        result["speed"] = self.speed if self.speed is not None else self.DEFAULT_SPEED
         for light in self.lights:
             if light():
                 result["lights"].append(light().id_v1)

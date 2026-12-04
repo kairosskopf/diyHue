@@ -6,6 +6,7 @@ import json
 import math
 import weakref
 from flask_restful import Resource
+from flaskUI import serialize_scene_writes
 from flask import request
 from services.entertainment import entertainmentService
 from services.updateManager import bridge_software_version
@@ -31,19 +32,24 @@ v2Resources = {"light": {}, "scene": {}, "smart_scene": {}, "grouped_light": {},
 def stopSmartScenesOn(group):
     """A scene recalled on a group replaces any smart scene running on it."""
     from functions.scripts import findGroup
-    for smart_scene in bridgeConfig["smart_scene"].values():
+    for smart_scene in list(bridgeConfig["smart_scene"].values()):
         if smart_scene.state == "active" and smart_scene.group and findGroup(smart_scene.group["rid"]) is group:
             smart_scene.stop()
             configManager.bridgeConfig.mark_dirty("smart_scene")
 
 
 def getObject(element, v2uuid):
+    if element in ("scene", "smart_scene"):
+        collection = "scenes" if element == "scene" else "smart_scene"
+        # A reader can hold a removed Scene alive. The registry is authoritative.
+        return next((scene for scene in list(bridgeConfig[collection].values())
+                     if scene.id_v2 == v2uuid), None)
     if element in ["behavior_instance"]:
         return bridgeConfig[element].get(v2uuid, False)
     elif element in v2Resources and v2uuid in v2Resources[element]:
         logging.debug("Cache Hit for " + element)
         return v2Resources[element][v2uuid]()
-    elif element in ["light", "scene", "grouped_light", "smart_scene"]:
+    elif element in ["light", "grouped_light"]:
         for v1Element in ["lights", "groups", "scenes", "smart_scene"]:
             for key, obj in bridgeConfig[v1Element].items():
                 if obj.id_v2 == v2uuid:
@@ -68,6 +74,18 @@ def getObject(element, v2uuid):
                     return obj
     logging.info("element not found!")
     return False
+
+
+def scene_actions(actions):
+    from HueObjects import v2StateToV1
+    states = weakref.WeakKeyDictionary()
+    for entry in actions:
+        target = entry.get("target", {})
+        if target.get("rtype") == "light":
+            light = getObject("light", target.get("rid"))
+            if light:
+                states[light] = v2StateToV1(entry["action"])
+    return states
 
 
 def authorizeV2(headers):
@@ -573,6 +591,7 @@ class ClipV2Resource(Resource):
             return putDiyHue()
         return _v2Error("The method is not allowed for this resource", 405)
 
+    @serialize_scene_writes
     def post(self, resource):
         # logging.debug(request.headers)
         authorisation = authorizeV2(request.headers)
@@ -584,53 +603,30 @@ class ClipV2Resource(Resource):
         newObject = None
         if resource == "scene":
             new_object_id = nextFreeId(bridgeConfig, "scenes")
-            objCreation = {
-                "id_v1": new_object_id,
-                "name": postDict["metadata"]["name"],
-                "image": postDict["metadata"]["image"]["rid"] if "image" in postDict["metadata"] else None,
-                "owner": apiUser,
-            }
+            objCreation = dict(postDict, id_v1=new_object_id, owner=apiUser,
+                               name=postDict["metadata"]["name"],
+                               image=(postDict["metadata"].get("image") or {}).get("rid"))
             if "group" in postDict:
-                objCreation["group"] = weakref.ref(
-                    getObject(postDict["group"]["rtype"], postDict["group"]["rid"]))
+                group = getObject(postDict["group"]["rtype"], postDict["group"]["rid"])
+                if not group:
+                    return {"data": [], "errors": [{"description": "Scene group not found"}]}, 400
+                objCreation["group"] = weakref.ref(group)
                 objCreation["type"] = "GroupScene"
-                del postDict["group"]
             elif "lights" in postDict:
-                objCreation["type"] = "LightScene"
-                objLights = []
-                for light in postDict["lights"]:
-                    objLights.append(getObject(light["rtype"], light["rid"]))
-                objCreation["lights"] = objLights
-            objCreation.update(postDict)
+                objCreation["lights"] = []
+                for target in postDict["lights"]:
+                    light = getObject("light", target["rid"])
+                    if light:
+                        objCreation["lights"].append(weakref.ref(light))
             newObject = Scene.Scene(objCreation)
+            if "actions" in postDict:
+                newObject.lightstates = scene_actions(postDict["actions"])
+                if not newObject.group and "lights" not in postDict:
+                    newObject.lights = [weakref.ref(light) for light in newObject.lightstates]
             bridgeConfig["scenes"][new_object_id] = newObject
             configManager.bridgeConfig.mark_dirty("scenes")
-            if "actions" in postDict:
-                for action in postDict["actions"]:
-                    if "target" in action:
-                        if action["target"]["rtype"] == "light":
-                            lightObj = getObject(
-                                "light",  action["target"]["rid"])
-                            sceneState = {}
-                            scene = action["action"]
-                            if "on" in scene:
-                                sceneState["on"] = scene["on"]["on"]
-                            if "dimming" in scene:
-                                sceneState["bri"] = int(
-                                    scene["dimming"]["brightness"] * 2.54)
-                            if "color" in scene:
-                                if "xy" in scene["color"]:
-                                    sceneState["xy"] = [
-                                        scene["color"]["xy"]["x"], scene["color"]["xy"]["y"]]
-                            if "color_temperature" in scene:
-                                if "mirek" in scene["color_temperature"]:
-                                    sceneState["ct"] = scene["color_temperature"]["mirek"]
-                            if "gradient" in scene:
-                                sceneState["gradient"] = scene["gradient"]
-                            newObject.lightstates[lightObj] = sceneState
-            # Persist immediately so the scene survives a bridge restart.
-            # The v1 REST API always saved after scene writes; the v2 path was missing this.
-            configManager.bridgeConfig.save_config(backup=False, resource="scenes")
+            configManager.bridgeConfig.save_config(backup=False, resource="scenes", blocking=True)
+            newObject.publish_event("add")
         elif resource == "smart_scene":
             new_object_id = nextFreeId(bridgeConfig, "smart_scene")
             objCreation = {
@@ -778,6 +774,7 @@ class ClipV2ResourceId(Resource):
         elif resource == "light_level":
             return {"errors": [], "data": [object.getLightlevel()]}
 
+    @serialize_scene_writes
     def put(self, resource, resourceid):
         if resource == "diyhue":
             return putDiyHue(resourceid)
@@ -791,7 +788,12 @@ class ClipV2ResourceId(Resource):
         if not object and v2ResourceFromCollection(resource, resourceid) is None:
             return _v2Error("Not Found", 404)
         if resource == "light":
-            object.setV2State(putDict)
+            from services.homeAssistantWS import MappingUnavailable
+            try:
+                if object.setV2State(putDict) is False:
+                    return {"errors": [{"description": "Light command could not be sent"}], "data": []}, 503
+            except MappingUnavailable:
+                return {"errors": [{"description": "Home Assistant mapping unavailable"}], "data": []}, 503
         elif resource == "entertainment_configuration":
             attributes, locations, error = entertainmentConfigurationChanges(object, putDict)
             if error:
@@ -824,18 +826,62 @@ class ClipV2ResourceId(Resource):
                         proc.kill()
                     object.update_attr({"stream": {"active": False}})
         elif resource == "scene":
-            if "recall" in putDict:
-                object.activate(putDict)
-                if object.group is not None:
-                    stopSmartScenesOn(object.group())
+            if not object:
+                return {"data": [], "errors": [{"description": "Scene not found"}]}, 404
+            if "actions" in putDict:
+                object.lightstates = scene_actions(putDict["actions"])
+                if not object.group:
+                    object.lights = [weakref.ref(light) for light in object.lightstates]
+
+            # Hue scene speed is 0.0..1.0. Apply it BEFORE recall
+            # and propagate changes to an already running dynamic scene.
             if "speed" in putDict:
-                object.speed = putDict["speed"]
+                try:
+                    requested_speed = max(
+                        0.0,
+                        min(1.0, float(putDict["speed"]))
+                    )
+                    object.speed = requested_speed
+
+                    for light_ref in object.lights:
+                        light = light_ref()
+                        if (
+                            light
+                            and light.dynamics["status"]
+                                == "dynamic_palette"
+                        ):
+                            # diyHue's existing scene player divides by
+                            # speed; treat zero as essentially stationary
+                            # rather than raising ZeroDivisionError.
+                            light.dynamics["speed"] = max(
+                                requested_speed,
+                                0.01
+                            )
+                except (TypeError, ValueError):
+                    pass
+
             if "palette" in putDict:
                 object.palette = putDict["palette"]
             if "metadata" in putDict:
-                object.name = putDict["metadata"]["name"]
-                configManager.bridgeConfig.mark_dirty("scenes")
+                metadata = putDict["metadata"]
+                if "name" in metadata:
+                    object.name = metadata["name"]
+                if "image" in metadata:
+                    object.image = (metadata["image"] or {}).get("rid")
+            edited = any(key in putDict for key in ("metadata", "speed", "palette", "actions"))
+            if edited:
+                object.lastupdated = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+                configManager.bridgeConfig.save_config(backup=False, resource="scenes", blocking=True)
+            if "recall" in putDict:
+                if object.activate(putDict) is False:
+                    return {"errors": [{"description": "Scene could not be applied to all target lights"}], "data": []}, 503
+                if object.group is not None and object.group() is not None:
+                    stopSmartScenesOn(object.group())
+            elif edited:
+                object.publish_event("update")
         elif resource == "smart_scene":
+            if not object:
+                return {"data": [], "errors": [{"description": "Scene not found"}]}, 404
             if "recall" in putDict and "action" in putDict["recall"]:
                 object.activate(putDict)
             if "transition_duration" in putDict:
@@ -960,6 +1006,7 @@ class ClipV2ResourceId(Resource):
 
         return response
 
+    @serialize_scene_writes
     def delete(self, resource, resourceid):
         # logging.debug(request.headers)
         authorisation = authorizeV2(request.headers)
@@ -967,7 +1014,14 @@ class ClipV2ResourceId(Resource):
             return "", 403
         object = getObject(resource, resourceid)
 
-        if hasattr(object, 'getObjectPath'):
+        if resource in ("scene", "smart_scene"):
+            if not object:
+                return {"data": [], "errors": [{"description": "Scene not found"}]}, 404
+            collection = "scenes" if resource == "scene" else "smart_scene"
+            Scene.remove_scene(bridgeConfig[collection], object.id_v1, resource, deleted_by=authorisation["user"])
+            configManager.bridgeConfig.mark_dirty(collection)
+            configManager.bridgeConfig.save_config(backup=False, resource=collection, blocking=True)
+        elif hasattr(object, 'getObjectPath'):
             # getObjectPath returns V1 resource names (e.g. "lights", "groups")
             # which map directly to CONFIG_FILES keys
             v1_resource = object.getObjectPath()["resource"]
@@ -984,10 +1038,8 @@ class ClipV2ResourceId(Resource):
         # survive a bridge restart (scenes, behavior instances).
         if resource == "behavior_instance":
             configManager.bridgeConfig.save_config(backup=False, resource="behavior_instance")
-        elif resource == "scene":
-            configManager.bridgeConfig.save_config(backup=False, resource="scenes")
 
-        response = {"data": [{
+        response = {"errors": [], "data": [{
             "rid": resourceid,
             "rtype": resource
         }]}

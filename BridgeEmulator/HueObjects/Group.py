@@ -130,7 +130,7 @@ class Group():
                          }
         StreamEvent(streamMessage)
 
-    def update_state(self):
+    def update_state(self, *, exact_brightness=False):
         all_on = True
         any_on = False
         bri = 0
@@ -141,18 +141,18 @@ class Group():
             if light():
                 if "on" in light().state and light().state["on"]:
                     any_on = True
-                    if "bri" in light().state:
-                        bri = bri + light().state["bri"]
+                    if isinstance(light().state.get("bri"), (int, float)):
+                        bri += max(0, min(254, light().state["bri"]))
                         lights_on = lights_on + 1
                 else:
                     all_on = False
         if any_on:
             bri = (((bri/lights_on)/254)*100) if bri > 0 else 0
-        return {"all_on": all_on, "any_on": any_on, "avr_bri": int(bri)}
+        return {"all_on": all_on, "any_on": any_on, "avr_bri": round(bri, 2) if exact_brightness else int(bri)}
 
     def setV2Action(self, state):
         v1State = v2StateToV1(state)
-        setGroupAction(self, v1State)
+        setGroupAction(self, v1State, dimming_delta=state.get("dimming_delta"))
         self.genStreamEvent(state)
 
     def setV1Action(self, state, scene=None):
@@ -160,36 +160,24 @@ class Group():
         v2State = v1StateToV2(state)
         self.genStreamEvent(v2State)
 
-    def genStreamEvent(self, v2State):
-        streamMessage = {"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                               "data": [],
-                                 "id": str(uuid.uuid4()),
-                                 "type": "update"
-                                 }
-        for num, light in enumerate(self.lights):
-            if light():
-                streamMessage["data"].insert(num,{
-                    "id": light().id_v2,
-                    "id_v1": "/lights/" + light().id_v1,
-                    "owner": {
-                        "rid": light().getDevice()["id"],
-                        "rtype":"device"
-                    },
-                    "service_id": light().protocol_cfg["light_nr"]-1 if "light_nr" in light().protocol_cfg else 0,
-                    "type": "light"
-                })
-                streamMessage["data"][num].update(v2State)
-        StreamEvent(streamMessage)
+    def grouped_light_owner(self):
+        if self.id_v1 == "0":
+            kind = "bridge_home"
+        else:
+            kind = "room" if self.type == "Room" else "zone"
+        return {"rid": str(uuid.uuid5(uuid.NAMESPACE_URL, self.id_v2 + kind)), "rtype": kind}
 
-        if "on" in v2State:
-            v2State["dimming"] = {"brightness": self.update_state()["avr_bri"]}
+    def genStreamEvent(self, v2State):
+        v2State = dict(v2State)
+        if v2State.pop("dimming_delta", None) is not None:
+            v2State["dimming"] = {}
+        if "on" in v2State or "dimming" in v2State:
+            summary = self.update_state(exact_brightness=True)
+            v2State["on"] = {"on": summary["any_on"]}
+            v2State["dimming"] = {"brightness": summary["avr_bri"]}
         streamMessage = {"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "data": [{"id": self.id_v2,"id_v1": "/groups/" + self.id_v1, "type": "grouped_light",
-                                   "owner": {
-                                       "rid": self.getV2Room()["id"] if self.type == "Room" else self.getV2Zone()["id"],
-                                       "rtype": "room" if self.type == "Room" else "zone"
-                                   }
-                                   }],
+                                   "owner": self.grouped_light_owner()}],
                          "id": str(uuid.uuid4()),
                          "type": "update"
                          }
@@ -313,17 +301,15 @@ class Group():
             ]
         }
         result["color"] = {}
-        result["dimming"] = {"brightness": self.update_state()["avr_bri"]}
+        summary = self.update_state(exact_brightness=True)
+        result["dimming"] = {"brightness": summary["avr_bri"]}
         result["dimming_delta"] = {}
         result["dynamics"] = {}
         result["id"] = self.id_v2
         result["id_v1"] = "/groups/" + self.id_v1
-        result["on"] = {"on": self.update_state()["any_on"]}
+        result["on"] = {"on": summary["any_on"]}
         result["type"] = "grouped_light"
-        if hasattr(self, "owner"):
-            result["owner"] = {"rid": self.owner.username, "rtype": "device"}
-        else:
-            result["owner"] = {"rid": self.id_v2, "rtype": "device"}
+        result["owner"] = self.grouped_light_owner()
         result["signaling"] = {"signal_values": [
             "no_signal",
             "on_off"]}

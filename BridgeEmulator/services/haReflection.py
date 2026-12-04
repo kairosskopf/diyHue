@@ -20,6 +20,14 @@ def state_content(row):
     return row['entity_id'], row['state'], row['attributes']
 
 
+def hue_brightness(value):
+    return max(0, min(254, round(value * 254 / 255)))
+
+
+def ha_brightness(value):
+    return max(0, min(255, round(value * 255 / 254)))
+
+
 def translate(existing, row):
     result = deepcopy(existing)
     available = row['state'] in ('on', 'off')
@@ -29,7 +37,9 @@ def translate(existing, row):
     result['on'] = row['state'] == 'on'
     attrs = row['attributes']
     if result['on']:
-        for source, target in [('brightness', 'bri'), ('color_temp', 'ct'), ('xy_color', 'xy')]:
+        if isinstance(attrs.get('brightness'), (int, float)):
+            result['bri'] = hue_brightness(attrs['brightness'])
+        for source, target in [('color_temp', 'ct'), ('xy_color', 'xy')]:
             if source in attrs and attrs[source] is not None:
                 result[target] = deepcopy(attrs[source])
         mode = attrs.get('color_mode')
@@ -47,7 +57,8 @@ def translate(existing, row):
 
 
 class Reflector:
-    def __init__(self, lights, included, max_pending=4096):
+    def __init__(self, lights, included, max_pending=4096, apply_state=None):
+        self.apply_state = apply_state or (lambda light, state: light.state.update(state))
         self.lights = lights
         self.included = included
         self.max_pending = max_pending
@@ -80,7 +91,7 @@ class Reflector:
                 self.needs_sync = True
                 for light in list(self.lights.values()):
                     if light.protocol == 'homeassistant_ws':
-                        light.state['reachable'] = False
+                        self.apply_state(light, {"reachable": False})
 
     def begin_snapshot(self, epoch):
         with self.lock:
@@ -126,9 +137,9 @@ class Reflector:
         for light in list(self.lights.values()):
             if light.protocol == 'homeassistant_ws' and light.protocol_cfg.get('entity_id') == entity:
                 if entity in self.tombstones:
-                    light.state['reachable'] = False
+                    self.apply_state(light, {"reachable": False})
                 else:
-                    light.state.update(translate(light.state, row))
+                    self.apply_state(light, translate({}, row))
 
     def event(self, epoch, entity, row):
         with self.lock:

@@ -1,11 +1,13 @@
 import uuid
 import logManager
+from flaskUI import scene_write_lock
 from lights.light_types import lightTypes, archetype
 from lights.protocols import protocols, wled
-from HueObjects import genV2Uuid, incProcess, v1StateToV2, generate_unique_id, v2StateToV1, StreamEvent, brightness_percent
+from HueObjects import resolve_dimming_delta, genV2Uuid, incProcess, v1StateToV2, generate_unique_id, v2StateToV1, StreamEvent, limit_brightness, publish_group_brightness, brightness_percent
 from datetime import datetime, timezone
 from copy import deepcopy
 from time import sleep
+from threading import RLock
 
 logging = logManager.logger.get_logger(__name__)
 
@@ -25,6 +27,9 @@ class Light():
         self.config = deepcopy(data["config"]) if "config" in data else deepcopy(
             lightTypes[self.modelid]["config"])
         self.protocol_cfg = data["protocol_cfg"] if "protocol_cfg" in data else {}
+        self.state_lock = RLock()
+        self.pending_fields = {}
+        self.palette_run = None
         self.streaming = False
         self.dynamics = deepcopy(lightTypes[self.modelid]["dynamics"])
         self.effect = "no_effect"
@@ -157,50 +162,91 @@ class Light():
         elif ("hue" in state or "sat" in state) and "hue" in self.state:
             self.state["colormode"] = "hs"
 
-    def setV1State(self, state, advertise=True):
+    def setV1State(self, state, advertise=True, *, group_changes=None):
         if self.protocol == "homeassistant_ws":
             from services import homeAssistantWS
             if homeAssistantWS.event_session is not None:
                 with homeAssistantWS.event_session.reducer.lock:
                     homeAssistantWS.assert_command_allowed(self)
-                    return self._setV1State(state, advertise)
-        return self._setV1State(state, advertise)
+                    return self._setV1State(state, advertise, group_changes)
+        return self._setV1State(state, advertise, group_changes)
 
-    def _setV1State(self, state, advertise=True):
-        if "lights" not in state:
-            state = incProcess(self.state, state)
+    def _cache_command(self, state, *, update_mode=True):
+        if state.get("on") is False:
+            self.dynamics["status"] = "none"
+        if update_mode:
             self.updateLightState(state)
-            for key, value in state.items():
-                if key in self.state:
-                    self.state[key] = value
-                if key in self.config:
-                    if key == "archetype":
-                        self.config[key] = value.replace("_","")
-                    else:
-                        self.config[key] = value
-                if key == "name":
-                    self.name = value
-                if key == "function":
-                    self.function = value
-            if "bri" in state:
-                if "min_bri" in self.protocol_cfg and self.protocol_cfg["min_bri"] > state["bri"]:
-                    state["bri"] = self.protocol_cfg["min_bri"]
-                if "max_bri" in self.protocol_cfg and self.protocol_cfg["max_bri"] < state["bri"]:
-                    state["bri"] = self.protocol_cfg["max_bri"]
+        for key, value in state.items():
+            if key in self.state:
+                self.state[key] = value
+            if key in self.config:
+                self.config[key] = value.replace("_", "") if key == "archetype" else value
+            if key == "name":
+                self.name = value
+            if key == "function":
+                self.function = value
 
-        if self.protocol not in ["dummy"]:
-            for protocol in protocols:
-                if "lights.protocols." + self.protocol == protocol.__name__:
-                    try:
-                        protocol.set_light(self, state)
-                        self.state["reachable"] = True
-                    except Exception as e:
-                        self.state["reachable"] = False
-                        logging.warning(self.name + " light error, details: %s", e)
-                    return
+    def begin_write(self, state):
+        # A device can report a value even before the transport returns. A
+        # report (including an unchanged one) takes ownership of that field.
+        ticket = object()
+        with self.state_lock:
+            keys = (state.keys() & self.state.keys()) | {"reachable"}
+            if state.keys() & {"xy", "ct", "hue", "sat"}:
+                keys.add("colormode")
+            self.pending_fields.update(dict.fromkeys(keys, ticket))
+        return ticket
+
+    def finish_write(self, state, ticket, success):
+        with self.state_lock:
+            owned = {k for k, owner in self.pending_fields.items() if owner is ticket}
+            for key in owned:
+                del self.pending_fields[key]
+            if "reachable" in owned:
+                self.state["reachable"] = success
+            if success:
+                accepted = {k: v for k, v in state.items() if k not in self.state or k in owned}
+                self._cache_command(accepted, update_mode="colormode" in owned)
+
+    def send_protocol_command(self, state):
+        from services.homeAssistantWS import MappingUnavailable
+        for adapter in protocols:
+            if adapter.__name__ == "lights.protocols." + self.protocol:
+                try:
+                    adapter.set_light(self, state)
+                except MappingUnavailable:
+                    raise
+                except Exception as error:
+                    logging.warning("%s light error: %s", self.name, error)
+                    return False
+                break
+        return True
+
+    def _setV1State(self, state, advertise, group_changes):
+        if "lights" in state:
+            return self.send_protocol_command(state)
+        state = incProcess(self.state.copy(), state)
+        limit_brightness(state, self.protocol_cfg)
+        if self.protocol in ("mqtt", "homeassistant_ws"):
+            ticket = self.begin_write(state)
+            sent = False
+            try:
+                sent = self.send_protocol_command(state)
+            finally:
+                self.finish_write(state, ticket, sent)
+            if not sent:
+                return False
+        else:
+            self._cache_command(state)
+            if self.protocol != "dummy":
+                self.state["reachable"] = self.send_protocol_command(state)
+                if not self.state["reachable"]:
+                    return False
         if advertise:
             v2State = v1StateToV2(state)
-            self.genStreamEvent(v2State)
+            self.genStreamEvent(v2State, groups=None if group_changes is None else {})
+            if group_changes is not None and ("on" in state or "bri" in state):
+                group_changes.add(self)
 
     def setV2State(self, state):
         v1State = v2StateToV1(state)
@@ -219,10 +265,33 @@ class Light():
                 v1State["name"] = state["metadata"]["name"]
             if "function" in state["metadata"]:
                 v1State["function"] = state["metadata"]["function"]
-        self.setV1State(v1State, advertise=False)
+        if "dimming_delta" in state:
+            state = state.copy()
+            v1State = resolve_dimming_delta(self, v1State, state.pop("dimming_delta"))
+            if "bri" in v1State:
+                state["dimming"] = {}
+            elif not v1State.keys() - {"transitiontime"}:
+                return
+        if self.setV1State(v1State, advertise=False) is False:
+            return False
         self.genStreamEvent(state)
 
-    def genStreamEvent(self, v2State):
+    def genStreamEvent(self, v2State, groups=None):
+        with self.state_lock:
+            self._publish_state(v2State, groups)
+
+    def _publish_state(self, v2State, groups):
+        # Commands may be quantized, limited per lamp, or corrected by a device
+        # report. Publish the same brightness and power that a subsequent GET sees.
+        if "on" in v2State or "dimming" in v2State:
+            current = self.getV2Api()
+            v2State = v2State.copy()
+            for key in ("on", "dimming"):
+                if key in v2State:
+                    if key in current:
+                        v2State[key] = current[key]
+                    else:
+                        del v2State[key]
         streamMessage = {"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                          "data": [{"id": self.id_v2,"id_v1": "/lights/" + self.id_v1, "type": "light"}],
                          "id": str(uuid.uuid4()),
@@ -238,6 +307,8 @@ class Light():
                          "type": "update"
                          }
         StreamEvent(streamMessage)
+        if "on" in v2State or "dimming" in v2State:
+            publish_group_brightness({self}, groups)
 
     def getDevice(self):
         result = {"id": str(uuid.uuid5(
@@ -307,7 +378,7 @@ class Light():
                 ]
             }
             result["gradient"] = {"points": self.state["gradient"]["points"],
-                                  "points_capable": self.protocol_cfg["points_capable"]}
+                                  "points_capable": self.protocol_cfg.get("points_capable", 5)}
 
         # color lights only
         if self.modelid in ["LST002", "LCT001", "LCT015", "LCX002", "915005987201", "LCX004", "LCX006", "LCA005", "LLC010", "LCG001"]:
@@ -483,45 +554,103 @@ class Light():
     def getObjectPath(self):
         return {"resource": "lights", "id": self.id_v1}
 
-    def dynamicScenePlay(self, palette, index):
+    def dynamicScenePlay(self, palette, index, run=None):
         logging.debug("Start Dynamic scene play for " + self.name)
-        if "dynamic_palette" in self.dynamics["status_values"]:
-            self.dynamics["status"] = "dynamic_palette"
-        while self.dynamics["status"] == "dynamic_palette":
-            transition = int(30 / self.dynamics["speed"])
-            logging.debug("using transistiontime " + str(transition))
+        with scene_write_lock:
+            if self.palette_run is not run:
+                return
+            if "dynamic_palette" in self.dynamics["status_values"]:
+                self.dynamics["status"] = "dynamic_palette"
+        while (
+            self.palette_run is run
+            and self.dynamics["status"] == "dynamic_palette"
+            and self.state.get("on", True)
+        ):
+            try:
+                current_speed = float(self.dynamics["speed"])
+            except (TypeError, ValueError):
+                current_speed = 0.6269841194152832
+
+            # diyHue's existing Hue-like timing model.
+            # Avoid division by zero but otherwise preserve Hue's
+            # incoming dynamics.speed value unchanged.
+            current_speed = max(0.01, current_speed)
+            transition = max(1, int(30 / current_speed))
+
+            logging.debug(
+                "Dynamic scene %s speed %.4f transition %.1fs",
+                self.name,
+                current_speed,
+                transition / 10
+            )
             if self.modelid in ["LCT001", "LCT015", "LST002", "LCX002", "915005987201", "LCX004", "LCX006", "LCA005"]:
-                if index == len(palette["color"]):
+                if index >= len(palette["color"]):
                     index = 0
                 points = []
                 if self.modelid in ["LCX002", "915005987201", "LCX004", "LCX006"]:
                     # for gradient lights
                     gradientIndex = index
-                    for x in range(self.protocol_cfg["points_capable"]):
+                    for x in range(self.protocol_cfg.get("points_capable", 5)):
                         points.append(palette["color"][gradientIndex])
                         gradientIndex += 1
                         if gradientIndex == len(palette["color"]):
                             gradientIndex = 0
-                    self.setV2State(
-                        {"gradient": {"points": points}, "transitiontime": transition})
+                    lightState = {"gradient": {"points": points}, "transitiontime": transition}
                 else:
-                    lightState = palette["color"][index]
+                    lightState = deepcopy(palette["color"][index])
                     # based on youtube videos, the transition is slow
                     lightState["transitiontime"] = transition
-                    self.setV2State(lightState)
             elif self.modelid == "LTW001":
-                if index == len(palette["color_temperature"]):
+                if index >= len(palette["color_temperature"]):
                     index = 0
-                lightState = palette["color_temperature"][index]
+                lightState = deepcopy(palette["color_temperature"][index])
                 lightState["transitiontime"] = transition
-                self.setV2State(lightState)
             else:
-                if index == len(palette["dimming"]):
+                if index >= len(palette["dimming"]):
                     index = 0
-                lightState = palette["dimming"][index]
+                lightState = deepcopy(palette["dimming"][index])
                 lightState["transitiontime"] = transition
+            with scene_write_lock:
+                if self.palette_run is not run or self.dynamics["status"] != "dynamic_palette":
+                    return
                 self.setV2State(lightState)
-            sleep(transition / 10)
+            # Wait in short slices instead of one long sleep.
+            # This lets Hue speed changes and OFF commands take effect
+            # immediately instead of after the current transition.
+            remaining = transition / 10
+
+            while (
+                remaining > 0
+                and self.palette_run is run
+                and self.dynamics["status"] == "dynamic_palette"
+                and self.state.get("on", True)
+            ):
+                try:
+                    new_speed = max(
+                        0.01,
+                        float(self.dynamics["speed"])
+                    )
+                except (TypeError, ValueError):
+                    new_speed = current_speed
+
+                # Hue changed the live speed: recalculate immediately.
+                if abs(new_speed - current_speed) > 0.0001:
+                    break
+
+                chunk = min(0.1, remaining)
+                sleep(chunk)
+                remaining -= chunk
+
+            if self.palette_run is not run:
+                return
+            # OFF or scene deactivation means the worker is finished.
+            if (
+                self.dynamics["status"] != "dynamic_palette"
+                or not self.state.get("on", True)
+            ):
+                self.dynamics["status"] = "none"
+                break
+
             index += 1
             logging.debug("Step forward dynamic scene " + self.name)
         logging.debug("Dynamic Scene " + self.name + " stopped.")

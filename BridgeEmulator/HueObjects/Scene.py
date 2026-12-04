@@ -2,8 +2,9 @@ import uuid
 import logManager
 import weakref
 from threading import Thread
+from flaskUI import scene_write_lock
 from datetime import datetime, timezone
-from HueObjects import genV2Uuid, StreamEvent, brightness_percent
+from HueObjects import genV2Uuid, StreamEvent, brightness_percent, set_light_actions
 
 logging = logManager.logger.get_logger(__name__)
 
@@ -12,6 +13,7 @@ class Scene():
     DEFAULT_SPEED = 0.6269841194152832
 
     def __init__(self, data):
+        self._palette_run = None
         self.name = data["name"]
         self.id_v1 = data["id_v1"]
         self.id_v2 = data["id_v2"] if "id_v2" in data else genV2Uuid()
@@ -50,39 +52,79 @@ class Scene():
         StreamEvent(streamMessage)
         logging.info(self.name + " scene was destroyed.")
 
+    def publish_event(self, kind):
+        StreamEvent({"creationtime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "id": genV2Uuid(), "type": kind, "data": [self.getV2Api()]})
+
     def add_light(self, light):
         self.lights.append(light)
 
-    def activate(self, data):
-        # activate dynamic scene
-        if "recall" in data:
-            if data["recall"]["action"] == "dynamic_palette":
-                self.status = data["recall"]["action"]
-                lightIndex = 0
-                for light in self.lights:
-                    if light():
-                        light().dynamics["speed"] = self.speed
-                        Thread(target=light().dynamicScenePlay, args=[
-                            self.palette, lightIndex]).start()
-                        lightIndex += 1
-                return
-            elif data["recall"]["action"] == "deactivate":
-                self.status = "inactive"
-                return
+    def _stop_palette(self):
+        if self._palette_run is not None:
+            for light in list(self.lightstates):
+                if light.palette_run is self._palette_run:
+                    light.palette_run = None
+                    light.dynamics["status"] = "none"
+            self._palette_run = None
 
-        queueState = {}
-        # "recall" is only present when the scene is triggered via the v2 REST API
-        # (PUT /clip/v2/resource/scene with a recall action).  Internal callers such
-        # as behavior_instance automation pass a plain transition dict instead, so we
-        # fall back to "active" when the key is absent.
-        self.status = data["recall"]["action"] if "recall" in data else "active"
-        for light, state in self.lightstates.items():
-            logging.debug(state)
-            light.state.update(state)
-            light.updateLightState(state)
-            if light.dynamics["status"] == "dynamic_palette":
-                light.dynamics["status"] = "none"
-                logging.debug("Stop Dynamic scene play for " + light.name)
+    def activate(self, data, *, group=None):
+        import configManager
+        with scene_write_lock:
+            scenes = configManager.bridgeConfig.yaml_config.get("scenes", {})
+            action = data.get("recall", {}).get("action", "active")
+            targets = dict(self.lightstates.items())
+            if group is not None:  # v1 recalls are restricted to the addressed group
+                members = {ref() for ref in group.lights}
+                targets = {light: state for light, state in targets.items() if light in members}
+            if action == "deactivate":
+                self._stop_palette()
+                self.status = "inactive"
+                self.publish_event("update")
+                return
+            if action == "dynamic_palette":
+                self._stop_palette()
+                applied = self._start_palette(targets)
+            else:
+                applied = self._recall_static(data, targets, group)
+                if applied:
+                    self._stop_palette()
+            for previous in list(scenes.values()):
+                if previous is self or previous.status == "inactive":
+                    continue
+                if not applied.isdisjoint(previous.lightstates):
+                    previous._stop_palette()
+                    previous.status = "inactive"
+                    previous.publish_event("update")
+            if applied:
+                self.status = action if applied == targets.keys() else "inactive"
+            self.publish_event("update")
+            return len(applied) == len(targets)
+
+    def _start_palette(self, targets):
+        self._palette_run = object()
+        applied = set()
+        index = 0
+        for ref in self.lights:
+            light = ref()
+            if light not in targets:
+                continue
+            if targets[light].get("on") is False:
+                if light.setV1State({"on": False}) is not False:
+                    applied.add(light)
+                continue
+            if not light.state.get("on") and light.setV1State({"on": True}) is False:
+                continue
+            light.dynamics["speed"] = self.speed
+            light.palette_run = self._palette_run
+            Thread(target=light.dynamicScenePlay, args=(self.palette, index, self._palette_run)).start()
+            applied.add(light)
+            index += 1
+        return applied
+
+    def _recall_static(self, data, targets, group):
+        actions = []
+        for light, saved_state in targets.items():
+            state = saved_state.copy()
             if len(data) > 0:
                 transitiontime = 0
                 if "seconds" in data:
@@ -95,24 +137,18 @@ class Scene():
                     state["transitiontime"] = int(
                         data["recall"]["duration"] / 100)
 
-            if light.protocol in ["native_multi", "mqtt"]:
-                if light.protocol_cfg["ip"] not in queueState:
-                    queueState[light.protocol_cfg["ip"]] = {
-                        "object": light, "lights": {}}
-                if light.protocol == "native_multi":
-                    queueState[light.protocol_cfg["ip"]
-                               ]["lights"][light.protocol_cfg["light_nr"]] = state
-                elif light.protocol == "mqtt":
-                    queueState[light.protocol_cfg["ip"]
-                               ]["lights"][light.protocol_cfg["command_topic"]] = state
-            else:
-                logging.debug(state)
-                light.setV1State(state)
-        for device, state in queueState.items():
-            state["object"].setV1State(state)
-
-        if self.type == "GroupScene":
-            self.group().state["any_on"] = True
+            actions.append((light, state))
+        applied = set_light_actions(actions, group=group)
+        for light in applied:
+            if light.dynamics["status"] == "dynamic_palette":
+                light.palette_run = None
+                light.dynamics["status"] = "none"
+        if group is not None:
+            group.state = group.update_state()
+            group.genStreamEvent({"dimming": {}})
+        elif self.type == "GroupScene":
+            self.group().state = self.group().update_state()
+        return applied
 
     def getV1Api(self):
         result = {}

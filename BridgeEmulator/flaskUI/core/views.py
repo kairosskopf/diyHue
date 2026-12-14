@@ -10,6 +10,7 @@ import configManager
 from HueObjects import ApiUser
 from flaskUI.core import User, isLocalRequest
 from lights.light_types import lightTypes
+from sensors.sensor_types import sensorTypes
 from subprocess import check_output
 from pprint import pprint
 import os
@@ -84,6 +85,14 @@ def get_light_types():
             bridgeConfig["lights"][lightId].protocol_cfg["points_capable"] = 5
         return "success"
 
+@core.route('/sensor-types')
+@login_or_local
+def get_sensor_types():
+    result = []
+    for modelid in sensorTypes.keys():
+        result.append(modelid)
+    return result
+
 @core.route('/tradfri', methods=['POST'])
 @login_or_local
 def pairTradfri():
@@ -120,6 +129,7 @@ def reset_config():
 def remove_cert():
     configManager.bridgeConfig.remove_cert()
     logging.info("restart " + str(sys.executable) + " with args : " + str(sys.argv))
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
     os.execl(sys.executable, sys.executable, *sys.argv)
     return "Certificate removed, restart python with args"
 
@@ -151,6 +161,7 @@ def download_debug():
 @login_or_local
 def restart():
     logging.info("restart " + str(sys.executable) + " with args : " + str(sys.argv))
+    os.closerange(3, os.sysconf("SC_OPEN_MAX"))
     os.execl(sys.executable, sys.executable, *sys.argv)
     return "restart python with args"
 

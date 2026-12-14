@@ -107,6 +107,69 @@ class HueStateUpdates(unittest.TestCase):
         self.assertEqual(self.second.state["bri"], 127)
         self.assertEqual(self.room.getV2GroupedLight()["dimming"]["brightness"], 50)
 
+    def test_failed_mqtt_effect_does_not_change_api_readback(self):
+        self.second.protocol = "mqtt"
+        before = self.second.getV2Api()["effects"]["status"]
+        self.assertNotEqual(before, "candle")
+        with patch("lights.protocols.mqtt.set_light", side_effect=ConnectionError) as send:
+            result = self.second.setV2State({"effects": {"effect": "candle"}})
+        send.assert_called_once()
+        self.assertIs(result, False)
+        self.assertEqual(self.second.getV2Api()["effects"]["status"], before)
+
+    def test_reentrant_mqtt_write_preserves_newer_level_and_older_power_command(self):
+        light = self.second
+        light.protocol = "mqtt"
+        light.state.update(on=False, bri=32)
+
+        def send(target, state):
+            if "on" in state:
+                # A second Hue client finishes a brightness write before the first returns.
+                target.setV1State({"bri": 127})
+
+        cursor = event_sequence()
+        with patch("lights.protocols.mqtt.set_light", side_effect=send) as publish:
+            light.setV1State({"on": True, "bri": 200})
+        self.assertEqual(publish.call_count, 2)
+        self.assertTrue(light.state["on"])
+        self.assertEqual(light.state["bri"], 127)
+        self.assertEqual(self.brightness_events(cursor)[light.id_v2], 50)
+        self.assertFalse(light.pending_fields)
+
+    def test_room_brightness_does_not_publish_to_off_mqtt_lamp(self):
+        for lamp in (self.first, self.second):
+            lamp.protocol = "mqtt"
+            lamp.protocol_cfg.update(ip="mqtt", command_topic=f"desk/{lamp.id_v1}/set")
+        self.first.state.update(on=True, bri=20)
+        self.second.state.update(on=False, bri=80)
+        with patch("lights.protocols.mqtt.set_light") as send:
+            self.room.setV2Action({"dimming": {"brightness": 50}})
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[1]["lights"], {"desk/1/set": {"bri": 127}})
+        self.assertEqual(self.second.state["bri"], 80)
+        self.assertFalse(self.second.state["on"])
+        self.assertEqual(self.room.getV2GroupedLight()["dimming"]["brightness"], 50)
+
+    def test_stop_dimming_cancels_transition_at_current_reported_level(self):
+        self.second.protocol = "mqtt"
+        self.second.state.update(on=True, bri=82)
+        with patch("lights.protocols.mqtt.set_light") as send:
+            self.second.setV2State({"dimming_delta": {"action": "stop"},
+                                    "dynamics": {"duration": 4000}})
+        send.assert_called_once_with(self.second, {"bri": 82, "transitiontime": 0})
+
+    def test_relative_dimming_clamps_to_configured_minimum_before_publishing(self):
+        self.second.protocol = "mqtt"
+        self.second.protocol_cfg["min_bri"] = 64
+        self.second.state.update(on=True, bri=72)
+        cursor = event_sequence()
+        with patch("lights.protocols.mqtt.set_light") as send:
+            self.second.setV2State({"dimming_delta": {"action": "down", "brightness_delta": 50}})
+        send.assert_called_once_with(self.second, {"bri": 64})
+        level = self.second.getV2Api()["dimming"]["brightness"]
+        self.assertEqual(level, round(64 / 2.54, 2))
+        self.assertEqual(self.brightness_events(cursor)[self.second.id_v2], level)
+
     def test_partial_report_keeps_unreported_command_fields_and_survives_send_failure(self):
         self.second.protocol = "mqtt"
         self.second.state.update(on=False, bri=127)

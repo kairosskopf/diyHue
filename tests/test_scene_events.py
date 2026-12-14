@@ -47,6 +47,7 @@ class SceneEvents(unittest.TestCase):
         api.add_resource(v2restapi.ClipV2ResourceId, "/clip/v2/resource/<resource>/<resourceid>")
         api.add_resource(restful.ResourceElements, "/api/<username>/<resource>")
         api.add_resource(restful.Element, "/api/<username>/<resource>/<resourceid>")
+        api.add_resource(restful.ElementParam, "/api/<username>/<resource>/<resourceid>/<param>")
         self.app = app
         self.client = app.test_client()
         self.client.environ_base["HTTP_HUE_APPLICATION_KEY"] = "key"
@@ -264,3 +265,56 @@ class SceneEvents(unittest.TestCase):
                   for r in ev["data"] if r.get("id") == held.id_v2]
         self.assertEqual([kind for kind, _ in events], ["add", "delete"])
         self.assertEqual(self.client.get(path).json["data"], [])
+
+    def test_removed_light_is_not_switched_by_a_later_recall(self):
+        created = self.client.post("/api/key/scenes", json={
+            "name": "Desk", "lights": ["1", "2"],
+            "lightstates": {"1": {"on": True}, "2": {"on": True}}})
+        key = created.json[0]["success"]["id"]
+        path = "/api/key/scenes/" + key
+        with patch.object(restful, "rulesProcessor"):
+            edited = self.client.put(path, json={"lights": ["1"]})
+        self.assertIn("success", edited.json[0])
+        self.assertEqual(self.client.get(path).json["lights"], ["1"])
+        for lamp in self.lights:
+            lamp.state["on"] = False
+        recalled = self.client.put(self.path + "/" + self.scenes[key].id_v2,
+                                   json={"recall": {"action": "active"}})
+        self.assertEqual(recalled.status_code, 200)
+        self.assertEqual([lamp.state["on"] for lamp in self.lights], [True, False])
+
+    def test_scene_edit_replaces_previous_v2_targets(self):
+        path = self.create()
+        self.payload["actions"][0]["target"]["rid"] = self.lights[0].id_v2
+        edit = self.client.put(path, json={"actions": self.payload["actions"]})
+        self.assertEqual(edit.status_code, 200)
+        for lamp in self.lights:
+            lamp.state["on"] = False
+        self.assertEqual(self.client.put(path, json={"recall": {"action": "active"}}).status_code, 200)
+        self.assertEqual([lamp.state["on"] for lamp in self.lights], [True, False])
+
+    def test_v1_scene_recall_reports_a_failed_mqtt_write(self):
+        self.create()
+        lamp = self.lights[1]
+        lamp.protocol = "mqtt"
+        lamp.protocol_cfg.update(ip="mqtt", command_topic="z2m/desk/set")
+        lamp.state["on"] = False
+        with patch("lights.protocols.mqtt.set_light", side_effect=ConnectionError) as send:
+            result = self.client.put("/api/key/groups/1/action", json={"scene": "1"})
+        send.assert_called_once()
+        self.assertFalse(lamp.state["on"])
+        self.assertEqual(self.scenes["1"].status, "inactive")
+        self.assertIn("error", result.json[0])
+
+    def test_grouped_light_reports_failed_delivery_to_every_member(self):
+        for lamp in self.lights:
+            lamp.protocol = "mqtt"
+            lamp.protocol_cfg.update(ip="mqtt", command_topic=f"z2m/{lamp.id_v1}/set")
+            lamp.state.update(on=True, bri=127)
+        with patch("lights.protocols.mqtt.set_light", side_effect=ConnectionError) as send:
+            result = self.client.put("/clip/v2/resource/grouped_light/" + self.room.id_v2,
+                                     json={"dimming": {"brightness": 80}})
+        send.assert_called_once()
+        self.assertEqual([lamp.state["bri"] for lamp in self.lights], [127, 127])
+        self.assertTrue(result.json["errors"], result.json)
+        self.assertEqual(result.status_code, 503)

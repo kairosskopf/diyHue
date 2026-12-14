@@ -46,8 +46,8 @@ class ContactSensorTests(unittest.TestCase):
             patcher = patch.object(module, "devices_ids", {}, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
-        patch.object(mqtt, "rulesProcessor", Mock()).start()
-        patch.object(mqtt, "checkBehaviorInstances", Mock()).start()
+        self.enterContext(patch.object(mqtt, "rulesProcessor"))
+        self.enterContext(patch.object(mqtt, "checkBehaviorInstances"))
 
     def discover(self, devices):
         msg = SimpleNamespace(topic=mqtt.getBaseTopic() + "/bridge/devices", payload=json.dumps(devices).encode())

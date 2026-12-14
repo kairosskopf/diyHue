@@ -15,10 +15,10 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "BridgeEmulator"))
 
-CONFIG = {}
-config_manager = SimpleNamespace(bridgeConfig=SimpleNamespace(
-    yaml_config=CONFIG, mark_dirty=Mock(), save_config=Mock()))
-sys.modules["configManager"] = config_manager
+sys.modules.setdefault("configManager", SimpleNamespace(bridgeConfig=SimpleNamespace(
+    yaml_config={}, mark_dirty=Mock(), save_config=Mock())))
+# The API and the worker bind this dictionary on first import.
+CONFIG = sys.modules["configManager"].bridgeConfig.yaml_config
 
 import logManager  # noqa: E402
 logManager.logger.configure_logger("CRITICAL")
@@ -209,7 +209,7 @@ class WorkerTests(unittest.TestCase):
     """The real frame loop with a WLED strip of three zones."""
 
     def setUp(self):
-        CONFIG.clear()
+        self.enterContext(patch.dict(CONFIG, clear=True))
         CONFIG.update({"lights": {}, "groups": {}, "behavior_instance": {},
                        "apiUsers": {}, "config": {"ipaddress": "127.0.0.1", "mqtt": {}}})
         self.group = EntertainmentConfiguration({"id_v1": "5", "name": "TV"})

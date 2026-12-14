@@ -61,6 +61,8 @@ class SceneEvents(unittest.TestCase):
         return self.path + "/" + response.json["data"][0]["rid"]
 
     def subscribe(self, headers=None, *, resume=False, deleted=()):
+        # Retire prior fixtures before their destructors can emit unrelated delete events.
+        gc.collect()
         # Keep the real Flask stream open across writes. A missing event returns
         # a keepalive immediately so regressions fail without hanging the tests.
         self.enterContext(patch.object(eventStreamer, "KEEPALIVE_INTERVAL", 0.01))

@@ -4,14 +4,13 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "BridgeEmulator"))
 
 # Import the API handlers without loading or writing a user's bridge config.
-config_manager = SimpleNamespace(bridgeConfig=SimpleNamespace(
-    yaml_config={}, mark_dirty=Mock(), save_config=Mock()))
-sys.modules["configManager"] = config_manager
+sys.modules.setdefault("configManager", SimpleNamespace(bridgeConfig=SimpleNamespace(
+    yaml_config={}, mark_dirty=Mock(), save_config=Mock())))
 
 import logManager
 logManager.logger.configure_logger("CRITICAL")
@@ -25,7 +24,7 @@ CONFIG = v2restapi.bridgeConfig
 
 class ClientKeyAuthTests(unittest.TestCase):
     def setUp(self):
-        CONFIG.setdefault("apiUsers", {}).clear()
+        self.enterContext(patch.dict(CONFIG, {"apiUsers": {}}))
         self.username = "syncboxusername"
         self.client_key = "0E89C42026A94FEBB10B89118E5D76C7"
         CONFIG["apiUsers"][self.username] = ApiUser.ApiUser(

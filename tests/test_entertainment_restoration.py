@@ -16,10 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "BridgeEmulator"))
 
 # Import the real models, drivers, worker and API handlers without loading or
 # writing a user's bridge configuration or parsing unittest's CLI arguments.
-CONFIG = {}
-config_manager = SimpleNamespace(bridgeConfig=SimpleNamespace(
-    yaml_config=CONFIG, mark_dirty=Mock(), save_config=Mock()))
-sys.modules["configManager"] = config_manager
+sys.modules.setdefault("configManager", SimpleNamespace(bridgeConfig=SimpleNamespace(
+    yaml_config={}, mark_dirty=Mock(), save_config=Mock())))
+# The API and the worker bind this dictionary on first import.
+CONFIG = sys.modules["configManager"].bridgeConfig.yaml_config
 
 import logManager
 logManager.logger.configure_logger("CRITICAL")
@@ -36,7 +36,7 @@ from lights.protocols import mqtt, native_multi
 
 class RestorationTests(unittest.TestCase):
     def setUp(self):
-        CONFIG.clear()
+        self.enterContext(patch.dict(CONFIG, clear=True))
         CONFIG.update({"lights": {}, "groups": {}, "behavior_instance": {},
                        "apiUsers": {}, "config": {"ipaddress": "127.0.0.1"}})
         self.group = EntertainmentConfiguration({"id_v1": "5", "name": "TV"})

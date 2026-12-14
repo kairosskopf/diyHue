@@ -9,9 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "BridgeEmulator"))
 
 # Import the real MQTT service without loading a user's bridge configuration or
 # parsing the test runner's CLI arguments (same approach as the other tests).
-CONFIG = {}
-sys.modules["configManager"] = SimpleNamespace(bridgeConfig=SimpleNamespace(
-    yaml_config=CONFIG, mark_dirty=Mock(), save_config=Mock()))
+sys.modules.setdefault("configManager", SimpleNamespace(bridgeConfig=SimpleNamespace(
+    yaml_config={}, mark_dirty=Mock(), save_config=Mock())))
 
 import logManager  # noqa: E402
 logManager.logger.configure_logger("CRITICAL")
@@ -29,12 +28,10 @@ def device(model_id, friendly_name, ieee_address):
 
 class MqttDiscoveryTests(unittest.TestCase):
     def setUp(self):
-        patcher = patch.object(mqtt, "bridgeConfig", CONFIG)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        CONFIG.clear()
-        CONFIG.update({"config": {"mqtt": {"enabled": True}}, "sensors": {}, "lights": {}, "groups": {}})
-        self.sensors = CONFIG["sensors"]
+        config = {"config": {"mqtt": {"enabled": True}}, "sensors": {}, "lights": {}, "groups": {}}
+        self.enterContext(patch.object(mqtt, "bridgeConfig", config))
+        self.enterContext(patch.object(mqtt, "devices_ids", {}, create=True))
+        self.sensors = config["sensors"]
 
     def discover(self, devices):
         msg = SimpleNamespace(topic="zigbee2mqtt/bridge/devices", payload=json.dumps(devices).encode())

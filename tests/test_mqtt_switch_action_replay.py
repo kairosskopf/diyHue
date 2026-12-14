@@ -48,8 +48,8 @@ class SwitchActionReplayTests(unittest.TestCase):
             patcher = patch.object(module, "devices_ids", {}, create=True)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.rules = patch.object(mqtt, "rulesProcessor", Mock()).start()
-        self.behaviors = patch.object(mqtt, "checkBehaviorInstances", Mock()).start()
+        self.rules = self.enterContext(patch.object(mqtt, "rulesProcessor"))
+        self.behaviors = self.enterContext(patch.object(mqtt, "checkBehaviorInstances"))
 
     def discover(self, devices):
         msg = SimpleNamespace(topic=mqtt.getBaseTopic() + "/bridge/devices", payload=json.dumps(devices).encode())

@@ -32,17 +32,17 @@ sensorTypes["PHDL00"] = {
 sensorTypes["SML001"] = {
     "ZLLTemperature": {
         "state": {"temperature": 2100, "lastupdated": "none"},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
+        "config": {"on": True, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue temperature sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": False}}
     },
     "ZLLPresence": {
         "state": {"lastupdated": "none", "presence": None},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
+        "config": {"on": True, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue motion sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": True}}
     },
     "ZLLLightLevel": {
         "state": {"dark": True, "daylight": False, "lightlevel": 6000, "lastupdated": "none"},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
+        "config": {"on": True, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue ambient light sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": False}}
     }
 }
@@ -53,17 +53,17 @@ sensorTypes["SML001"] = {
 sensorTypes["SML002"] = {
     "ZLLTemperature": {
         "state": {"temperature": 2100, "lastupdated": "none"},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
+        "config": {"on": True, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue temperature sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": False}}
     },
     "ZLLPresence": {
         "state": {"lastupdated": "none", "presence": None},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
+        "config": {"on": True, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue motion sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": True}}
     },
     "ZLLLightLevel": {
         "state": {"dark": True, "daylight": False, "lightlevel": 6000, "lastupdated": "none"},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
+        "config": {"on": True, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue ambient light sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": False}}
     }
 }
@@ -72,24 +72,47 @@ sensorTypes["SML002"] = {
 sensorTypes["SML003"] = {
     "ZLLTemperature": {
         "state": {"temperature": 2100, "lastupdated": "none"},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
+        "config": {"on": True, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue temperature sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": False}}
     },
     "ZLLPresence": {
         "state": {"lastupdated": "none", "presence": None},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
+        "config": {"on": True, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue motion sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": True}}
     },
     "ZLLLightLevel": {
         "state": {"dark": True, "daylight": False, "lightlevel": 6000, "lastupdated": "none"},
-        "config": {"on": False, "battery": 100, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
+        "config": {"on": True, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue ambient light sensor", "swversion": "6.1.1.27575", "capabilities": {"certified": True, "primary": False}}
+    }
+}
+
+# OSRAM/LEDVANCE Smart+ Motion Sensor (product code AC01353010G).
+# Zigbee2MQTT reports it as "Motion Sensor-A" and exposes occupancy,
+# temperature and battery. It is emulated like a Hue motion sensor with the
+# same three sub-sensors, so the app shows one motion device instead of three
+# loose sensors.
+sensorTypes["Motion Sensor-A"] = {
+    "ZLLTemperature": {
+        "state": {"temperature": 2100, "lastupdated": "none"},
+        "config": {"on": True, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "pending": []},
+        "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "OSRAM", "productname": "Smart+ Motion Sensor", "swversion": "", "capabilities": {"certified": False, "primary": False}}
+    },
+    "ZLLPresence": {
+        "state": {"lastupdated": "none", "presence": None},
+        "config": {"on": True, "battery": 100, "reachable": True, "alert": "none", "ledindication": False, "usertest": False, "sensitivity": 2, "sensitivitymax": 2, "pending": []},
+        "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "OSRAM", "productname": "Smart+ Motion Sensor", "swversion": "", "capabilities": {"certified": False, "primary": True}}
+    },
+    "ZLLLightLevel": {
+        "state": {"dark": True, "daylight": False, "lightlevel": 6000, "lastupdated": "none"},
+        "config": {"on": True, "reachable": True, "alert": "none", "tholddark": 9346, "tholdoffset": 7000, "ledindication": False, "usertest": False, "pending": []},
+        "static": {"swupdate": {"state": "noupdates", "lastinstall": "2021-03-16T21:16:40Z"}, "manufacturername": "OSRAM", "productname": "Smart+ Motion Sensor", "swversion": "", "capabilities": {"certified": False, "primary": False}}
     }
 }
 
 # Motion sensor revisions that share the same behaviour (presence, ambient
 # light and temperature) and therefore the same handling in the bridge.
-MOTION_SENSOR_MODELS = ("SML001", "SML002", "SML003")
+MOTION_SENSOR_MODELS = ("SML001", "SML002", "SML003", "Motion Sensor-A")
 
 # Hue Secure contact sensor (Zigbee model 9290035639). Zigbee2MQTT reports the
 # state as `contact`, where true means the magnet is in place (door/window
@@ -116,16 +139,19 @@ sensorTypes["RDM002"] = {
     },
     "ZLLRelativeRotary": {
         "state": {"rotaryevent": 2, "expectedrotation": 90, "direction": "clock_wise", "rotary_step_size": 8, "expectedeventduration": 400, "lastupdated": "2023-05-13T09:34:38Z"},
-        "config": {"on": True, "battery": 100, "reachable": True, "pending": []},
+        "config": {"on": True, "reachable": True, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2022-07-01T14:38:51Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue tap dial switch", "swversion": "2.59.25", "capabilities": {"certified": True, "primary": False, "inputs": [{"repeatintervals": [400], "events": [{"rotaryevent": 1, "eventtype": "start"}, {"rotaryevent": 2, "eventtype": "repeat"}]}]}}
     }
 }
+
+#Sensor types that have multi functions within one device and therefore the same handling in the bridge.
+MULTI_SENSOR_MODELS = ("SML001", "SML002", "SML003", "Motion Sensor-A", "RDM002")
 
 # Hue dimmer switch (4-button, various regional variants)
 sensorTypes["RWL021"] = {
     "ZLLSwitch": {
         "state": {"buttonevent": 4000, "lastupdated": "2022-11-13T09:34:38Z"},
-        "config": {"on": True, "battery": None, "reachable": False, "pending": []},
+        "config": {"on": True, "battery": 100, "reachable": False, "pending": []},
         "static": {"swupdate": {"state": "noupdates", "lastinstall": "2022-11-13T09:32:55Z"}, "manufacturername": "Signify Netherlands B.V.", "productname": "Hue dimmer switch", "diversityid": "6426c751-c093-499e-afb6-9f0c863ec819", "swversion": "2.44.0_hBB3C188", "capabilities": {"certified": True, "primary": True, "inputs": [{"repeatintervals": [800], "events": [{"buttonevent": 1000, "eventtype": "initial_press"}, {"buttonevent": 1001, "eventtype": "repeat"}, {"buttonevent": 1002, "eventtype": "short_release"}, {"buttonevent": 1003, "eventtype": "long_release"}, {"buttonevent": 1010, "eventtype": "long_press"}]}, {"repeatintervals": [800], "events": [{"buttonevent": 2000, "eventtype": "initial_press"}, {"buttonevent": 2001, "eventtype": "repeat"}, {"buttonevent": 2002, "eventtype": "short_release"}, {"buttonevent": 2003, "eventtype": "long_release"}, {"buttonevent": 2010, "eventtype": "long_press"}]}, {"repeatintervals": [800], "events": [{"buttonevent": 3000, "eventtype": "initial_press"}, {"buttonevent": 3001, "eventtype": "repeat"}, {"buttonevent": 3002, "eventtype": "short_release"}, {"buttonevent": 3003, "eventtype": "long_release"}, {"buttonevent": 3010, "eventtype": "long_press"}]}, {"repeatintervals": [800], "events": [{"buttonevent": 4000, "eventtype": "initial_press"}, {"buttonevent": 4001, "eventtype": "repeat"}, {"buttonevent": 4002, "eventtype": "short_release"}, {"buttonevent": 4003, "eventtype": "long_release"}, {"buttonevent": 4010, "eventtype": "long_press"}]}]}}
     }
 }
@@ -133,8 +159,18 @@ sensorTypes["RWL021"] = {
 sensorTypes["ZGPSWITCH"] = {
     "ZGPSwitch": {
         "state": {"buttonevent": 0, "lastupdated": "none"},
-        "config": {"on": True, "battery": 100, "reachable": True},
-        "static": {"manufacturername": "Signify Netherlands B.V.", "swversion": ""}
+        "config": {"on": True, "reachable": True},
+        "static": {"manufacturername": "Signify Netherlands B.V.", "swversion": "", "capabilities": {"certified": True, "primary": True, 
+                   "inputs": [{"events": [{"buttonevent": 16, "eventtype": "initial_press"}, 
+                                          {"buttonevent": 20, "eventtype": "short_release"}]}, 
+                              {"events": [{"buttonevent": 17, "eventtype": "initial_press"}, 
+                                          {"buttonevent": 21, "eventtype": "short_release"}]}, 
+                              {"events": [{"buttonevent": 19, "eventtype": "initial_press"}, 
+                                          {"buttonevent": 23, "eventtype": "short_release"}]}, 
+                              {"events": [{"buttonevent": 18, "eventtype": "initial_press"}, 
+                                          {"buttonevent": 22, "eventtype": "short_release"}]}
+                             ]}
+                  }
     }
 }
 
